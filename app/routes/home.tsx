@@ -2,7 +2,7 @@ import { Link } from "react-router";
 
 import { RidePicker } from "~/components/RidePicker";
 import { pageTitle } from "~/lib/brand";
-import { getCatalog } from "~/lib/catalog.server";
+import { getKohCatalog } from "~/lib/catalog.server";
 import { envContext } from "~/lib/env";
 import { rideFromCookie, rideLabel, ridePath } from "~/lib/fitment";
 
@@ -13,11 +13,7 @@ export function meta() {
 }
 
 export async function loader({ context, request }: Route.LoaderArgs) {
-  const catalog = await getCatalog({
-    env: context.get(envContext),
-    cache: context.cache,
-    waitUntil: context.waitUntil,
-  });
+  const catalog = await getKohCatalog(context);
   const ride = rideFromCookie(catalog.garage, request.headers.get("cookie"));
 
   return {
@@ -29,11 +25,12 @@ export async function loader({ context, request }: Route.LoaderArgs) {
     saved: ride ? { label: rideLabel(catalog.garage, ride), path: ridePath(ride) } : null,
     partCount: catalog.items.length,
     problem: catalog.problem ?? null,
+    preview: catalog.preview ?? false,
   };
 }
 
 export default function Home({ loaderData }: Route.ComponentProps) {
-  const { garage, saved, partCount, problem } = loaderData;
+  const { garage, saved, partCount, problem, preview } = loaderData;
 
   return (
     <main className="wrap">
@@ -49,6 +46,12 @@ export default function Home({ loaderData }: Route.ComponentProps) {
         <p className="note note--warn">
           The parts list is not loading right now. Try again in a minute, or come see us at the
           booth.
+        </p>
+      ) : null}
+
+      {preview ? (
+        <p className="note note--warn">
+          Preview: showing the whole UTV Race Shop catalog, not what is at KOH.
         </p>
       ) : null}
 

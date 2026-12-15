@@ -8,7 +8,7 @@ import { gql } from "@shopify/hydrogen";
 import { redirect } from "react-router";
 
 import { cartHandlers } from "~/lib/cart-handlers";
-import { getCatalog, getLocationId } from "~/lib/catalog.server";
+import { getKohCatalog, getLocationId } from "~/lib/catalog.server";
 import { envContext } from "~/lib/env";
 import { storefrontClientContext } from "~/lib/storefront";
 
@@ -106,10 +106,7 @@ export async function action({ context, request }: Route.ActionArgs) {
 
   // Live stock check, straight from Shopify: nothing leaves for checkout that is
   // not physically at KOH.
-  const catalog = await getCatalog(
-    { env, cache: context.cache, waitUntil: context.waitUntil },
-    { fresh: true },
-  );
+  const catalog = await getKohCatalog(context, { fresh: true });
   if (!catalog.problem) {
     const stock = new Map(catalog.items.map((item) => [item.variantId, item.qty]));
     const wanted = new Map<string, number>();

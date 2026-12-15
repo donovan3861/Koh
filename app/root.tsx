@@ -17,7 +17,7 @@ import { Footer, Header } from "~/components/Header";
 import { BRAND_NAME } from "~/lib/brand";
 import { CartProvider } from "~/lib/cart";
 import { cartHandlers } from "~/lib/cart-handlers";
-import { getCatalog } from "~/lib/catalog.server";
+import { getKohCatalog } from "~/lib/catalog.server";
 import { envContext } from "~/lib/env";
 import { rideFromCookie, rideLabel, ridePath } from "~/lib/fitment";
 import { loadRootLayout } from "~/lib/root-layout";
@@ -91,7 +91,7 @@ export async function loader({ context, request }: Route.LoaderArgs) {
   const [cartResult, layout, catalog] = await Promise.all([
     cartHandlers.get({ storefrontClient, request }),
     loadRootLayout(storefrontClient),
-    getCatalog({ env, cache: context.cache, waitUntil: context.waitUntil }),
+    getKohCatalog(context),
   ]);
 
   const ride = rideFromCookie(catalog.garage, request.headers.get("cookie"));

@@ -68,6 +68,8 @@ export function AddButton({ part }: { part: Pick<Part, "variantId" | "qty" | "ti
 }
 
 export function StockLabel({ qty }: { qty: number }) {
+  // Preview mode has no real KOH counts (see PREVIEW_QTY in catalog.server.ts).
+  if (qty >= 9999) return null;
   return (
     <span className={`stock${qty <= 2 ? " stock--low" : ""}`}>
       {qty === 1 ? "Last one at KOH" : `${qty} at KOH`}

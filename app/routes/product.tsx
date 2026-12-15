@@ -3,7 +3,7 @@ import { Link } from "react-router";
 
 import { AddButton, StockLabel, usd } from "~/components/PartRow";
 import { MAIN_SITE, pageTitle, thumb } from "~/lib/brand";
-import { getCatalog } from "~/lib/catalog.server";
+import { getKohCatalog } from "~/lib/catalog.server";
 import { envContext } from "~/lib/env";
 import { checkFit, rideFromCookie, rideLabel, trimName } from "~/lib/fitment";
 import { storefrontClientContext } from "~/lib/storefront";
@@ -39,7 +39,7 @@ export function meta({ data: loaderData }: Route.MetaArgs) {
 export async function loader({ context, params, request }: Route.LoaderArgs) {
   const handle = params.handle;
   const [catalog, result] = await Promise.all([
-    getCatalog({ env: context.get(envContext), cache: context.cache, waitUntil: context.waitUntil }),
+    getKohCatalog(context),
     context
       .get(storefrontClientContext)
       .graphql(PRODUCT_QUERY, { variables: { handle } })

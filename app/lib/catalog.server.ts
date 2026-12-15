@@ -4,7 +4,11 @@
 // The Storefront API cannot list "what is in stock at one location", so this one
 // read goes through the Admin API with its own credentials (see README).
 
+import { gql } from "@shopify/hydrogen";
+
+import { envContext } from "~/lib/env";
 import { EMPTY_GARAGE, type GarageData } from "~/lib/fitment";
+import { storefrontClientContext } from "~/lib/storefront";
 
 export type KohItem = {
   /** ProductVariant GID, used to add to cart. */
@@ -30,6 +34,8 @@ export type KohCatalog = {
   fetchedAt: number;
   /** Set when the catalog could not be loaded; shown as a notice, never thrown. */
   problem?: "not-configured" | "unavailable";
+  /** True while the site shows the whole store catalog instead of KOH stock. */
+  preview?: boolean;
 };
 
 type CatalogEnv = Pick<
@@ -50,7 +56,7 @@ export const DEFAULT_KOH_LOCATION_ID = "83143917817";
 const FRESH_MS = 20_000;
 /** How long an old catalog may still be served while a refresh runs. */
 const STALE_MS = 10 * 60_000;
-const CACHE_KEY = "https://koh.cache.internal/catalog-v1";
+const CACHE_KEY = "https://koh.cache.internal/catalog-v2";
 
 const STOCK_QUERY = `
   query KohStock($location: ID!, $first: Int!, $after: String) {
@@ -257,6 +263,95 @@ export async function fetchCatalog(env: CatalogEnv): Promise<KohCatalog> {
   return { items, garage, locationName, fetchedAt: Date.now() };
 }
 
+/** Stock count used in preview mode, where real KOH counts are not known. */
+export const PREVIEW_QTY = 9999;
+
+const PREVIEW_QUERY = gql(`
+  query KohPreviewCatalog($first: Int!, $after: String) {
+    products(first: $first, after: $after) {
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+      nodes {
+        title
+        handle
+        productType
+        vendor
+        featuredImage {
+          url
+        }
+        garageTags: metafield(namespace: "custom", key: "garage_tags") {
+          value
+        }
+        variants(first: 10) {
+          nodes {
+            id
+            title
+            sku
+            price {
+              amount
+            }
+          }
+        }
+      }
+    }
+    shop {
+      garageModels: metafield(namespace: "custom", key: "garage_models") {
+        value
+      }
+    }
+  }
+`);
+
+type StorefrontLike = { graphql: (document: any, options?: any) => Promise<any> };
+
+/**
+ * Preview mode: every product published to this storefront, whatever its stock.
+ * Used only until Admin API access is set up, so the site can be tried out.
+ */
+export async function fetchPreviewCatalog(storefront: StorefrontLike): Promise<KohCatalog> {
+  const items: KohItem[] = [];
+  let garage = EMPTY_GARAGE;
+  let after: string | null = null;
+
+  for (let page = 0; page < 60; page++) {
+    const result = await storefront.graphql(PREVIEW_QUERY, { variables: { first: 100, after } });
+    const data = result?.data;
+    if (!data) throw new Error(`Preview catalog query failed: ${JSON.stringify(result?.errors)}`);
+    garage = parseJson<GarageData>(data.shop?.garageModels?.value, garage);
+
+    for (const product of data.products.nodes) {
+      for (const variant of product.variants.nodes) {
+        items.push({
+          variantId: variant.id,
+          handle: product.handle,
+          title: product.title,
+          variantTitle: variant.title === "Default Title" ? "" : variant.title,
+          sku: variant.sku ?? "",
+          price: variant.price.amount,
+          image: product.featuredImage?.url ?? null,
+          category: product.productType?.trim() || "Other parts",
+          vendor: product.vendor ?? "",
+          tags: parseJson<string[]>(product.garageTags?.value, []),
+          qty: PREVIEW_QTY,
+        });
+      }
+    }
+
+    if (!data.products.pageInfo.hasNextPage) break;
+    after = data.products.pageInfo.endCursor;
+  }
+
+  items.sort(
+    (a, b) =>
+      a.category.localeCompare(b.category) ||
+      a.title.localeCompare(b.title) ||
+      a.variantTitle.localeCompare(b.variantTitle),
+  );
+  return { items, garage, locationName: "Preview", fetchedAt: Date.now(), preview: true };
+}
+
 // One copy per worker instance, plus the shared Oxygen cache behind it.
 let memory: KohCatalog | null = null;
 let refreshing: Promise<KohCatalog> | null = null;
@@ -270,8 +365,8 @@ async function readShared(cache: Cache | undefined): Promise<KohCatalog | null> 
   }
 }
 
-function refresh(env: CatalogEnv, cache: Cache | undefined): Promise<KohCatalog> {
-  refreshing ??= fetchCatalog(env)
+function refresh(load: () => Promise<KohCatalog>, cache: Cache | undefined): Promise<KohCatalog> {
+  refreshing ??= load()
     .then(async (catalog) => {
       memory = catalog;
       try {
@@ -299,7 +394,29 @@ type CatalogContext = {
   env: CatalogEnv;
   cache?: Cache;
   waitUntil?: (promise: Promise<unknown>) => void;
+  /** Storefront client, for preview mode when Admin API access is not set up. */
+  storefront?: StorefrontLike;
 };
+
+/** The catalog for a route's loader or action. */
+export function getKohCatalog(
+  context: {
+    get: (key: any) => any;
+    cache?: Cache;
+    waitUntil?: (promise: Promise<unknown>) => void;
+  },
+  options: { fresh?: boolean } = {},
+): Promise<KohCatalog> {
+  return getCatalog(
+    {
+      env: context.get(envContext),
+      cache: context.cache,
+      waitUntil: context.waitUntil,
+      storefront: context.get(storefrontClientContext),
+    },
+    options,
+  );
+}
 
 /**
  * The current KOH catalog. Served from cache while it is fresh; an older copy is
@@ -311,8 +428,13 @@ export async function getCatalog(
   context: CatalogContext,
   options: { fresh?: boolean } = {},
 ): Promise<KohCatalog> {
-  const { env, cache, waitUntil } = context;
-  if (!isConfigured(env)) {
+  const { env, cache, waitUntil, storefront } = context;
+  const preview = !isConfigured(env) && Boolean(storefront);
+  // Preview reads the whole store, so it is kept longer between refreshes.
+  const freshMs = preview ? 5 * 60_000 : FRESH_MS;
+  const staleMs = preview ? 60 * 60_000 : STALE_MS;
+  const load = preview && storefront ? () => fetchPreviewCatalog(storefront) : () => fetchCatalog(env);
+  if (!isConfigured(env) && !storefront) {
     return {
       items: [],
       garage: EMPTY_GARAGE,
@@ -323,7 +445,7 @@ export async function getCatalog(
   }
 
   try {
-    if (options.fresh) return await refresh(env, cache);
+    if (options.fresh && !preview) return await refresh(load, cache);
 
     const shared = await readShared(cache);
     const current =
@@ -331,15 +453,15 @@ export async function getCatalog(
     if (current) memory = current;
 
     const age = current ? Date.now() - current.fetchedAt : Infinity;
-    if (current && age < FRESH_MS) return current;
-    if (current && age < STALE_MS) {
-      const background = refresh(env, cache).catch((error) =>
+    if (current && age < freshMs) return current;
+    if (current && age < staleMs) {
+      const background = refresh(load, cache).catch((error) =>
         console.error("KOH catalog refresh failed", error),
       );
       waitUntil?.(background);
       return current;
     }
-    return await refresh(env, cache);
+    return await refresh(load, cache);
   } catch (error) {
     console.error("KOH catalog load failed", error);
     if (memory) return memory;

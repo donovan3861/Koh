@@ -6,7 +6,7 @@ import { PinDrop } from "~/components/PinDrop";
 import { pageTitle } from "~/lib/brand";
 import { useCart } from "~/lib/cart";
 import { cartHandlers } from "~/lib/cart-handlers";
-import { getCatalog } from "~/lib/catalog.server";
+import { getKohCatalog } from "~/lib/catalog.server";
 import { envContext } from "~/lib/env";
 import { storefrontClientContext } from "~/lib/storefront";
 
@@ -29,7 +29,7 @@ export async function loader({ context, request }: Route.LoaderArgs) {
   const storefrontClient = context.get(storefrontClientContext);
   const [{ data: cartData }, catalog] = await Promise.all([
     cartHandlers.get({ storefrontClient, request }),
-    getCatalog({ env, cache: context.cache, waitUntil: context.waitUntil }),
+    getKohCatalog(context),
   ]);
 
   // Live KOH stock for just the variants in this cart.

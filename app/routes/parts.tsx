@@ -3,7 +3,7 @@ import { data, Link } from "react-router";
 
 import { PartRow, type Part } from "~/components/PartRow";
 import { pageTitle } from "~/lib/brand";
-import { getCatalog, type KohItem } from "~/lib/catalog.server";
+import { getKohCatalog, type KohItem } from "~/lib/catalog.server";
 import { envContext } from "~/lib/env";
 import {
   checkFit,
@@ -49,16 +49,13 @@ export function meta({ data: loaderData }: Route.MetaArgs) {
 }
 
 export async function loader({ context, params, request }: Route.LoaderArgs) {
-  const catalog = await getCatalog({
-    env: context.get(envContext),
-    cache: context.cache,
-    waitUntil: context.waitUntil,
-  });
+  const catalog = await getKohCatalog(context);
   const { garage } = catalog;
   const url = new URL(request.url);
 
   const base = {
     problem: catalog.problem ?? null,
+    preview: catalog.preview ?? false,
     updatedAt: catalog.fetchedAt,
   };
 
@@ -127,7 +124,7 @@ function matches(part: Part, category: string, words: string[]): boolean {
 }
 
 export default function Parts({ loaderData }: Route.ComponentProps) {
-  const { rideInfo, sections, count, problem } = loaderData;
+  const { rideInfo, sections, count, problem, preview } = loaderData;
   const [query, setQuery] = useState("");
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
 
@@ -162,6 +159,12 @@ export default function Parts({ loaderData }: Route.ComponentProps) {
         <p className="note note--warn">
           The parts list is not loading right now. Try again in a minute, or come see us at the
           booth.
+        </p>
+      ) : null}
+
+      {preview ? (
+        <p className="note note--warn">
+          Preview: this is the whole UTV Race Shop catalog, not what is at KOH. Stock counts are off.
         </p>
       ) : null}
 
