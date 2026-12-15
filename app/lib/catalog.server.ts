@@ -8,6 +8,7 @@ import { gql } from "@shopify/hydrogen";
 
 import { envContext } from "~/lib/env";
 import { EMPTY_GARAGE, type GarageData } from "~/lib/fitment";
+import { GARAGE_SNAPSHOT } from "~/lib/garage-snapshot";
 import { storefrontClientContext } from "~/lib/storefront";
 
 export type KohItem = {
@@ -312,7 +313,9 @@ type StorefrontLike = { graphql: (document: any, options?: any) => Promise<any> 
  */
 export async function fetchPreviewCatalog(storefront: StorefrontLike): Promise<KohCatalog> {
   const items: KohItem[] = [];
-  let garage = EMPTY_GARAGE;
+  // The shop's model list is not readable through the Storefront API unless the
+  // metafield is opened to it, so preview starts from the saved copy.
+  let garage = GARAGE_SNAPSHOT;
   let after: string | null = null;
 
   for (let page = 0; page < 60; page++) {
